@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: pip install ruff
+      - run: ruff check rdkcan/
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install python-can pytest
+      - run: |
+          python -c "import rdkcan; print(f'rdkcan {rdkcan.__version__} imported OK')"
+      - run: |
+          python -c "
+          from rdkcan import RoboMasterMotor, GenericProtocol
+          from can import Message
+
+          # 协议打包测试
+          cmd = RoboMasterMotor.pack_current(0x200, [1000, -500, 2000, 0])
+          assert cmd.arbitration_id == 0x200
+          assert len(cmd.data) == 8
+
+          # 反馈解析测试
+          fb = Message(arbitration_id=0x201, data=bytes([0x10,0x00,0x00,0x64,0x03,0xE8,0x28,0x00]))
+          data = RoboMasterMotor.parse_feedback(fb)
+          assert data['motor_id'] == 1
+          assert data['speed'] == 100
+          assert data['temperature'] == 40
+
+          # 急停测试
+          stops = RoboMasterMotor.stop_all()
+          assert len(stops) == 2
+
+          # 通用协议测试
+          packed = GenericProtocol.pack_int16_be([100, -200])
+          unpacked = GenericProtocol.unpack_int16_be(packed)
+          assert unpacked == [100, -200]
+
+          print('All protocol tests passed')
+          "
