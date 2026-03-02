@@ -56,12 +56,15 @@ nexus-x5/
 │   ├── protocol.py         #   RoboMaster 电调协议
 │   └── utils.py            #   接口配置 / 自检 / 状态查询
 │
-├── cambridge/              # 摄像头图传与推理
-│   ├── cam_server.py       #   PC 端 MJPEG 服务器 (:9200)
-│   ├── cam_discover.py     #   板端自动发现 PC
-│   ├── remote_infer.py     #   一键推理 + 结果回传 + Dashboard
-│   ├── inference_server.py #   TCP 推理服务
-│   └── pc_client.py        #   TCP 推理客户端
+├── cambridge/              # 摄像头图传 Python 库 (v1.0.0)
+│   ├── __init__.py         #   包入口 + 公开 API
+│   ├── server.py           #   PC 端 CamServer (MJPEG :9200 + UDP 广播)
+│   ├── discover.py         #   find_cam_server() + RemoteCamera (零延迟)
+│   ├── streamer.py         #   ResultStreamer (MJPEG 回传 + Dashboard :8080)
+│   ├── monitor.py          #   SystemMonitor (CPU/温度/内存)
+│   ├── tros.py             #   ROS2 节点封装 (CamBridgePublisher/Streamer)
+│   └── examples/
+│       └── yolo_tros_node.py  # YOLO BPU 推理完整示例
 │
 ├── tools/                  # 系统工具
 │   ├── ssh_x5.sh           #   SSH 命令封装
@@ -70,8 +73,8 @@ nexus-x5/
 │
 ├── scripts/                # 辅助脚本
 │   ├── setup_board.sh      #   板端交互式部署向导 (7 步)
-│   ├── cam_autostart_setup.bat  # PC cam_server 开机自启安装
-│   ├── cam_autostart_remove.bat # PC cam_server 开机自启卸载
+│   ├── cam_autostart_setup.bat  # PC CamServer 开机自启安装
+│   ├── cam_autostart_remove.bat # PC CamServer 开机自启卸载
 │   └── fix_ssh_config.ps1  #   Windows SSH 配置修复
 │
 ├── tests/                  # 测试
@@ -121,7 +124,7 @@ wsl ssh nexus "echo ok"
 **摄像头开机自启（可选）**:
 
 ```bash
-# 安装: 开机后 PC 自动后台运行 cam_server.py
+# 安装: 开机后 PC 自动后台运行 cambridge.server (CamServer)
 scripts\cam_autostart_setup.bat
 
 # 卸载
@@ -169,19 +172,24 @@ with CANBus(bitrate=1000000) as bus:
 
 ```bash
 # PC 端: 启动摄像头服务 (或已通过 bat 开机自启)
-python cambridge/cam_server.py
+python -m cambridge.server
 
-# 板端: 一键推理 + Dashboard
-python3 cambridge/remote_infer.py
+# 板端: YOLO 推理 + Dashboard
+python3 cambridge/examples/yolo_tros_node.py \
+    --model /opt/hobot/model/x5/basic/yolov8_640x640_nv12.bin
 
 # 浏览器打开: http://rdkx5-nexus.local:8080
 ```
 
 ```
-PC 摄像头 ──MJPEG:9200──→ BPU 推理 ──MJPEG:8080──→ 浏览器
-                                │
-                         /status JSON ──→ JS 面板
-                         (CPU/温度/内存/FPS)
+PC 摄像头 ──MJPEG:9200──→ RemoteCamera(自动发现)
+                           ↓
+                     BPU 推理 (18 FPS)
+                           ↓
+               ResultStreamer ──MJPEG:8080──→ 浏览器 Dashboard
+                                  │
+                           /status JSON ──→ JS 面板
+                           (CPU/温度/内存/FPS/检测数)
 ```
 
 ## Quick Start
@@ -227,10 +235,11 @@ with CANBus(bitrate=1000000) as bus:
 
 ```bash
 # PC: start camera server (or auto-started via bat)
-python cambridge/cam_server.py
+python -m cambridge.server
 
-# Board: run inference + dashboard
-python3 cambridge/remote_infer.py
+# Board: YOLO inference + dashboard
+python3 cambridge/examples/yolo_tros_node.py \
+    --model /opt/hobot/model/x5/basic/yolov8_640x640_nv12.bin
 
 # Browser: http://rdkx5-nexus.local:8080
 ```
@@ -280,8 +289,8 @@ python3 cambridge/remote_infer.py
 Windows PC                              RDK X5 (rdkx5-nexus)
 ┌─────────────┐                    ┌──────────────────────┐
 │ WSL2        │───SSH (mDNS)──────→│ sshd                 │
-│ cam_server  │───MJPEG :9200─────→│ remote_infer (BPU)   │
-│ Browser     │←──MJPEG :8080──────│   └─ Dashboard       │
+│ CamServer   │───MJPEG :9200─────→│ cambridge (BPU)      │
+│ Browser     │←──MJPEG :8080──────│   └─ ResultStreamer   │
 │ Obsidian    │                    │ rdkcan               │
 │ Claude Code │                    │   └─ CAN Bus ──→ ESC │
 └─────────────┘                    └──────────────────────┘

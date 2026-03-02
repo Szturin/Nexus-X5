@@ -3,8 +3,8 @@ tags:
   - rdk-x5
   - nexus
   - architecture
-date: 2026-03-02
-version: v1.1
+date: 2026-03-03
+version: v1.2
 ---
 
 # Nexus X5 — 系统架构总览
@@ -20,8 +20,8 @@ version: v1.1
 | ------- | --------- | -------------- | ------------------------------ |
 | **平台**  | Nexus X5  | 整个开发平台         | —                              |
 | **子系统** | Subsystem | 解决一个独立领域的完整方案  | DevLink, CamBridge, rdkcan     |
-| **模块**  | Module    | 子系统内的单个可执行文件或库 | ssh_x5.sh, cam_server.py       |
-| **服务**  | Service   | 板端长驻进程         | inference_server, avahi-daemon |
+| **模块**  | Module    | 子系统内的单个可执行文件或库 | ssh_x5.sh, cambridge.server    |
+| **服务**  | Service   | 板端长驻进程         | ResultStreamer, avahi-daemon  |
 
 ---
 
@@ -54,13 +54,13 @@ graph TB
     style DH fill:#0f3460,stroke:#53a8b6,color:#eee
 ```
 
-| 子系统           | 职责                | 核心模块                                   | 详细文档                                       |
-| ------------- | ----------------- | -------------------------------------- | ------------------------------------------ |
-| **DevLink**   | PC ↔ 板子的连接通道      | ssh_x5.sh, SSH Config, mDNS, 密钥对       | [[Linux开发/RDK_X5_Doc/nexus/DevLink 子系统]]   |
-| **CamBridge** | 摄像头图传 + BPU 推理流水线 | cam_server, cam_discover, remote_infer | [[Linux开发/RDK_X5_Doc/nexus/CamBridge 子系统]] |
-| **rdkcan**    | CAN/CAN FD 总线通信   | CANBus, RoboMasterMotor, selftest      | [[Linux开发/RDK_X5_Doc/nexus/rdkcan 子系统]]    |
-| **SysForge**  | 系统优化与运维工具         | motd_setup, mirror_optimize, hostname  | [[Linux开发/RDK_X5_Doc/nexus/SysForge 子系统]]  |
-| **DocHub**    | 离线文档 + AI 上下文     | rdk_doc_repo, CLAUDE.md, Skill         | [[Linux开发/RDK_X5_Doc/nexus/DocHub 子系统]]    |
+| 子系统           | 职责              | 核心模块                                                   | 详细文档                                               |
+| ------------- | --------------- | ------------------------------------------------------ | -------------------------------------------------- |
+| **DevLink**   | PC ↔ 板子的连接通道    | ssh_x5.sh, SSH Config, mDNS, 密钥对                       | [[Linux开发/RDK_X5_Doc/nexus/DevLink 子系统]]           |
+| **CamBridge** | 摄像头图传 Python 库  | CamServer, RemoteCamera, ResultStreamer, SystemMonitor | [[Linux开发/nexus-x5/docs/subsystems/CamBridge 子系统]] |
+| **rdkcan**    | CAN/CAN FD 总线通信 | CANBus, RoboMasterMotor, selftest                      | [[Linux开发/RDK_X5_Doc/nexus/rdkcan 子系统]]            |
+| **SysForge**  | 系统优化与运维工具       | motd_setup, mirror_optimize, hostname                  | [[Linux开发/RDK_X5_Doc/nexus/SysForge 子系统]]          |
+| **DocHub**    | 离线文档 + AI 上下文   | rdk_doc_repo, CLAUDE.md, Skill                         | [[Linux开发/RDK_X5_Doc/nexus/DocHub 子系统]]            |
 
 ---
 
@@ -81,7 +81,7 @@ flowchart LR
         AVAHI[avahi-daemon]
         MOTD[MOTD v3.1]
         BPU[BPU Bayes-e]
-        INFER[remote_infer.py]
+        INFER[cambridge 推理应用]
         CANBUS[rdkcan · CANBus]
         SOCKETCAN[SocketCAN · can0]
     end
@@ -100,7 +100,7 @@ flowchart LR
     %% CamBridge 数据流
     CAM -->|"MJPEG :9200"| INFER
     INFER -->|"BPU 推理"| BPU
-    INFER -->|"标注帧 :8080"| BROWSER
+    INFER -->|"ResultStreamer :8080"| BROWSER
 
     %% CAN 数据流
     CANBUS -->|"电流指令"| SOCKETCAN
@@ -215,11 +215,17 @@ graph LR
 │   │   │   └── utils.py          ← 接口配置 / 自检 / 状态
 │   │   ├── test_can.py           ← 原始回环测试
 │   │   └── test_rdkcan.py        ← 库综合验证 (28/29 pass)
-│   ├── face_detect_project/      ← BPU 推理项目
-│   │   ├── main.py               ← BPU_Detect 类 (YOLOv5)
-│   │   ├── inference_server.py   ← 推理服务
-│   │   ├── remote_infer.py       ← 一键推理 + Dashboard
-│   │   ├── cam_discover.py       ← PC 自动发现
+│   ├── cambridge/                  ← 摄像头图传 Python 库 (v1.0.0)
+│   │   ├── __init__.py             ←   包入口, 公开 API
+│   │   ├── server.py               ←   PC 端 CamServer
+│   │   ├── discover.py             ←   find_cam_server + RemoteCamera
+│   │   ├── streamer.py             ←   ResultStreamer + Dashboard
+│   │   ├── monitor.py              ←   SystemMonitor
+│   │   ├── tros.py                 ←   ROS2 节点封装
+│   │   └── examples/
+│   │       └── yolo_tros_node.py   ←   YOLO BPU 推理示例
+│   ├── face_detect_project/        ← 人脸情绪检测
+│   │   ├── main.py                 ← BPU_Detect 类 (YOLOv5)
 │   │   └── face_detect_demo_640.bin  ← BPU 模型 (8类情绪)
 │   └── rdk_model_zoo/            ← D-Robotics 模型仓库
 │       └── demos/                ← 分类/检测/LLM/OCR/...
@@ -281,13 +287,13 @@ RDK X5 是大脑（感知 + 决策），不是肌肉（实时控制）：
 
 每个子系统用最简单的方案解决问题：
 
-| 需求 | 没选的方案 | 选的方案 | 理由 |
-|------|-----------|---------|------|
-| 图传 | H.264/RTSP | MJPEG/HTTP | OpenCV 原生支持，零额外依赖 |
-| 设备发现 | 静态 IP | mDNS + avahi | 零配置，IP 变化透明 |
-| CAN 通信 | 自己撸 socket | python-can 封装 | 成熟库，省 500 行代码 |
-| 监控面板 | Grafana/Prometheus | 内嵌 HTML + JSON | 零安装，一个 .py 搞定 |
-| 远程执行 | Ansible/SaltStack | 一个 shell 脚本 | 就一块板子，不需要集群工具 |
+| 需求     | 没选的方案              | 选的方案           | 理由                |
+| ------ | ------------------ | -------------- | ----------------- |
+| 图传     | H.264/RTSP         | MJPEG/HTTP     | OpenCV 原生支持，零额外依赖 |
+| 设备发现   | 静态 IP              | mDNS + avahi   | 零配置，IP 变化透明       |
+| CAN 通信 | 自己撸 socket         | python-can 封装  | 成熟库，省 500 行代码     |
+| 监控面板   | Grafana/Prometheus | 内嵌 HTML + JSON | 零安装，一个 .py 搞定     |
+| 远程执行   | Ansible/SaltStack  | 一个 shell 脚本    | 就一块板子，不需要集群工具     |
 
 ---
 
@@ -297,6 +303,7 @@ RDK X5 是大脑（感知 + 决策），不是肌肉（实时控制）：
 | ---- | ---------- | ----------------------------------------------------- |
 | v1.0 | 2026-03-02 | DevLink + CamBridge + SysForge + DocHub               |
 | v1.1 | 2026-03-02 | + rdkcan CAN 通信库 · MOTD v3.1 · hostname `rdkx5-nexus` |
+| v1.2 | 2026-03-03 | cambridge 重构为 Python 库 · RemoteCamera 零延迟 · YOLOv8 BPU DFL 解码 |
 | v2.0 | 规划中        | PID 控制器模块 · 多模型热切换 · systemd 服务化                      |
 |      |            |                                                       |
 
@@ -315,8 +322,8 @@ ssh nexus
 cd ~/Robo_X5_Project/can
 python3 -c "from rdkcan import selftest; print(selftest('can0'))"
 
-# 4. 摄像头推理 (PC 先启动 cam_server.py)
-cd ~/Robo_X5_Project/face_detect_project
-python3 remote_infer.py
+# 4. 摄像头推理 (PC 先启动 python -m cambridge.server)
+cd ~/Robo_X5_Project
+python3 cambridge/examples/yolo_tros_node.py --model /opt/hobot/model/x5/basic/yolov8_640x640_nv12.bin
 # 浏览器打开 http://rdkx5-nexus.local:8080
 ```
